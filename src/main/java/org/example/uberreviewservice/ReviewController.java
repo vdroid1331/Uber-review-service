@@ -1,7 +1,10 @@
 package org.example.uberreviewservice;
 
+import com.example.websupport.Caller;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,6 +21,8 @@ import java.util.List;
 @RequestMapping("/api/v1/reviews")
 public class ReviewController {
 
+    private static final String READ = "hasRole('RIDER') or hasAuthority('review:moderate')";
+
     private final ReviewService reviewService;
 
     public ReviewController(ReviewService reviewService) {
@@ -26,28 +31,33 @@ public class ReviewController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public ReviewView create(@Valid @RequestBody CreateReviewRequest request) {
-        return reviewService.create(request);
+    @PreAuthorize("hasRole('RIDER')")
+    public ReviewView create(Authentication caller, @Valid @RequestBody CreateReviewRequest request) {
+        return reviewService.create(Caller.of(caller).id(), request);
     }
 
     @GetMapping
-    public List<ReviewView> all() {
-        return reviewService.all();
+    @PreAuthorize(READ)
+    public List<ReviewView> all(Authentication caller) {
+        return reviewService.all(Caller.of(caller));
     }
 
     @GetMapping("/{id}")
-    public ReviewView get(@PathVariable Long id) {
-        return reviewService.get(id);
+    @PreAuthorize(READ)
+    public ReviewView get(Authentication caller, @PathVariable Long id) {
+        return reviewService.get(Caller.of(caller), id);
     }
 
     @PutMapping("/{id}")
-    public ReviewView update(@PathVariable Long id, @Valid @RequestBody UpdateReviewRequest request) {
-        return reviewService.update(id, request);
+    @PreAuthorize("hasRole('RIDER')")
+    public ReviewView update(Authentication caller, @PathVariable Long id, @Valid @RequestBody UpdateReviewRequest request) {
+        return reviewService.update(Caller.of(caller), id, request);
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable Long id) {
-        reviewService.delete(id);
+    @PreAuthorize(READ)
+    public void delete(Authentication caller, @PathVariable Long id) {
+        reviewService.delete(Caller.of(caller), id);
     }
 }

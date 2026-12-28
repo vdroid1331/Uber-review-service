@@ -1,5 +1,6 @@
 package org.example.uberreviewservice;
 
+import com.example.websupport.Caller;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -11,6 +12,8 @@ import java.util.List;
 @Service
 public class ReviewService {
 
+    private static final String MODERATE = "review:moderate";
+
     private final ReviewRepository reviews;
     private final BookingClient bookingClient;
 
@@ -19,14 +22,13 @@ public class ReviewService {
         this.bookingClient = bookingClient;
     }
 
-    public ReviewView create(CreateReviewRequest request) {
-        try {
-            bookingClient.booking(request.bookingId());
-        } catch (HttpClientErrorException.NotFound ex) {
+    public ReviewView create(Long riderId, CreateReviewRequest request) {
+        if (!isRiderOf(riderId, request.bookingId())) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Booking " + request.bookingId() + " not found");
         }
         Review review = new Review();
         review.setBookingId(request.bookingId());
+        review.setRiderId(riderId);
         review.setContent(request.content());
         review.setRating(request.rating());
         try {
@@ -36,31 +38,41 @@ public class ReviewService {
         }
     }
 
-    public List<ReviewView> all() {
-        return reviews.findAll().stream().map(ReviewService::view).toList();
+    private boolean isRiderOf(Long riderId, Long bookingId) {
+        try {
+            return riderId.equals(bookingClient.booking(bookingId).riderId());
+        } catch (HttpClientErrorException.NotFound ex) {
+            return false;
+        }
     }
 
-    public ReviewView get(Long id) {
-        return view(find(id));
+    /** Riders see the reviews they wrote, moderators see all. */
+    public List<ReviewView> all(Caller caller) {
+        return (caller.has(MODERATE) ? reviews.findAll() : reviews.findByRiderId(caller.id())).stream().map(ReviewService::view).toList();
     }
 
-    public ReviewView update(Long id, UpdateReviewRequest request) {
-        Review review = find(id);
+    public ReviewView get(Caller caller, Long id) {
+        return view(find(caller, id, true));
+    }
+
+    public ReviewView update(Caller caller, Long id, UpdateReviewRequest request) {
+        Review review = find(caller, id, false);
         review.setContent(request.content());
         review.setRating(request.rating());
         return view(reviews.save(review));
     }
 
-    public void delete(Long id) {
-        reviews.delete(find(id));
+    public void delete(Caller caller, Long id) {
+        reviews.delete(find(caller, id, true));
     }
 
-    private Review find(Long id) {
-        return reviews.findById(id).orElseThrow(
+    /** Someone else's review looks the same as one that does not exist. */
+    private Review find(Caller caller, Long id, boolean moderatorsToo) {
+        return reviews.findById(id).filter(r -> caller.is(r.getRiderId()) || moderatorsToo && caller.has(MODERATE)).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review " + id + " not found"));
     }
 
     private static ReviewView view(Review r) {
-        return new ReviewView(r.getId(), r.getBookingId(), r.getContent(), r.getRating(), r.getCreatedAt(), r.getUpdatedAt());
+        return new ReviewView(r.getId(), r.getBookingId(), r.getRiderId(), r.getContent(), r.getRating(), r.getCreatedAt(), r.getUpdatedAt());
     }
 }

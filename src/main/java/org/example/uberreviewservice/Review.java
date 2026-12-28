@@ -20,6 +20,7 @@ public class Review {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private Long bookingId;
+    private Long riderId;
     private String content;
     private Double rating;
     @CreationTimestamp
