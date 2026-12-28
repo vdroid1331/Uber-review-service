@@ -1,56 +1,63 @@
 package org.example.uberreviewservice;
 
+import com.example.contracts.App;
+import com.example.contracts.BookingStatus;
+import com.example.contracts.BookingView;
 import com.example.websupport.Caller;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
 @Service
+@Transactional(isolation = Isolation.READ_COMMITTED)
 public class ReviewService {
 
     private static final String MODERATE = "review:moderate";
 
     private final ReviewRepository reviews;
-    private final BookingClient bookingClient;
+    private final Ratings ratings;
 
-    public ReviewService(ReviewRepository reviews, BookingClient bookingClient) {
+    public ReviewService(ReviewRepository reviews, Ratings ratings) {
         this.reviews = reviews;
-        this.bookingClient = bookingClient;
+        this.ratings = ratings;
     }
 
-    public ReviewView create(Long riderId, CreateReviewRequest request) {
-        if (!isRiderOf(riderId, request.bookingId())) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Booking " + request.bookingId() + " not found");
+    /** {@code booking} was loaded before, so the transaction does not wait for the booking service. */
+    public ReviewView create(Caller caller, CreateReviewRequest request, BookingView booking) {
+        App author = caller.has("ROLE_DRIVER") ? App.DRIVER : App.RIDER;
+        if (!caller.is(author == App.DRIVER ? booking.driverId() : booking.riderId())) {
+            throw bookingNotFound(request.bookingId());
+        }
+        if (booking.bookingStatus() != BookingStatus.COMPLETED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only a completed ride can be rated.");
         }
         Review review = new Review();
-        review.setBookingId(request.bookingId());
-        review.setRiderId(riderId);
+        review.setBookingId(booking.bookingId());
+        review.setAuthor(author);
+        review.setRiderId(booking.riderId());
+        review.setDriverId(booking.driverId());
         review.setContent(request.content());
         review.setRating(request.rating());
-        try {
-            return view(reviews.save(review));
-        } catch (DataIntegrityViolationException ex) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "This booking already has a review");
-        }
+        return saved(review);
     }
 
-    private boolean isRiderOf(Long riderId, Long bookingId) {
-        try {
-            return riderId.equals(bookingClient.booking(bookingId).riderId());
-        } catch (HttpClientErrorException.NotFound ex) {
-            return false;
-        }
+    static ResponseStatusException bookingNotFound(Long id) {
+        return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Booking " + id + " not found");
     }
 
-    /** Riders see the reviews they wrote, moderators see all. */
+    /** Riders and drivers see what they wrote, moderators see all. */
+    @Transactional(readOnly = true)
     public List<ReviewView> all(Caller caller) {
-        return (caller.has(MODERATE) ? reviews.findAll() : reviews.findByRiderId(caller.id())).stream().map(ReviewService::view).toList();
+        List<Review> found = caller.has(MODERATE) ? reviews.findAll()
+                : caller.has("ROLE_DRIVER") ? reviews.findByAuthorAndDriverId(App.DRIVER, caller.id()) : reviews.findByAuthorAndRiderId(App.RIDER, caller.id());
+        return found.stream().map(ReviewService::view).toList();
     }
 
+    @Transactional(readOnly = true)
     public ReviewView get(Caller caller, Long id) {
         return view(find(caller, id, true));
     }
@@ -59,20 +66,34 @@ public class ReviewService {
         Review review = find(caller, id, false);
         review.setContent(request.content());
         review.setRating(request.rating());
-        return view(reviews.save(review));
+        return saved(review);
     }
 
     public void delete(Caller caller, Long id) {
-        reviews.delete(find(caller, id, true));
+        Review review = find(caller, id, true);
+        reviews.delete(review);
+        reviews.flush();
+        ratings.update(review);
+    }
+
+    private ReviewView saved(Review review) {
+        Review saved = reviews.saveAndFlush(review);
+        ratings.update(saved);
+        return view(saved);
     }
 
     /** Someone else's review looks the same as one that does not exist. */
     private Review find(Caller caller, Long id, boolean moderatorsToo) {
-        return reviews.findById(id).filter(r -> caller.is(r.getRiderId()) || moderatorsToo && caller.has(MODERATE)).orElseThrow(
+        return reviews.findById(id).filter(r -> isAuthor(caller, r) || moderatorsToo && caller.has(MODERATE)).orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review " + id + " not found"));
     }
 
+    private static boolean isAuthor(Caller caller, Review review) {
+        return review.getAuthor() == App.DRIVER ? caller.has("ROLE_DRIVER") && caller.is(review.getDriverId())
+                : caller.has("ROLE_RIDER") && caller.is(review.getRiderId());
+    }
+
     private static ReviewView view(Review r) {
-        return new ReviewView(r.getId(), r.getBookingId(), r.getRiderId(), r.getContent(), r.getRating(), r.getCreatedAt(), r.getUpdatedAt());
+        return new ReviewView(r.getId(), r.getBookingId(), r.getAuthor(), r.getRiderId(), r.getDriverId(), r.getContent(), r.getRating(), r.getCreatedAt(), r.getUpdatedAt());
     }
 }

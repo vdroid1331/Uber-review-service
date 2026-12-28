@@ -11,6 +11,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
@@ -18,12 +19,17 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.web.client.HttpClientErrorException;
 
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.stream.LongStream;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
-/** Every booking in these tests belongs to rider 7. */
+/** Every booking in these tests belongs to rider 7 and driver 3. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestDatabase.class)
@@ -31,12 +37,15 @@ class ReviewApiTest {
 
     private static final RequestPostProcessor RIDER = as("7", "ROLE_RIDER");
     private static final RequestPostProcessor OTHER_RIDER = as("8", "ROLE_RIDER");
+    private static final RequestPostProcessor DRIVER = as("3", "ROLE_DRIVER");
     private static final RequestPostProcessor MODERATOR = as("900", "review:moderate");
 
     @Autowired
     private MockMvcTester mvc;
     @MockitoBean
     private BookingClient bookingClient;
+    @Autowired
+    private JdbcClient db;
 
     private static RequestPostProcessor as(String subject, String... authorities) {
         return jwt().jwt(token -> token.subject(subject)).authorities(AuthorityUtils.createAuthorityList(authorities));
@@ -44,7 +53,11 @@ class ReviewApiTest {
 
     @BeforeEach
     void bookings() {
-        when(bookingClient.booking(any())).thenAnswer(call -> new BookingView(call.getArgument(0), BookingStatus.COMPLETED, 7L, 3L, null, null, null, 4));
+        when(bookingClient.booking(any())).thenAnswer(call -> booking(call.getArgument(0), BookingStatus.COMPLETED, 3L));
+    }
+
+    private static BookingView booking(Long id, BookingStatus status, Long driver) {
+        return new BookingView(id, status, 7L, driver, null, null, null, 4, null, null, null, null, null, null);
     }
 
     private MvcTestResult create(RequestPostProcessor who, long bookingId, String rating) {
@@ -93,7 +106,7 @@ class ReviewApiTest {
         assertThat(mvc.delete().uri("/api/v1/reviews/{id}", id).with(OTHER_RIDER)).hasStatus(404);
         assertThat(mvc.get().uri("/api/v1/reviews").with(OTHER_RIDER)).hasStatusOk().bodyText().isEqualTo("[]");
         assertThat(mvc.get().uri("/api/v1/reviews")).hasStatus(401);
-        assertThat(mvc.get().uri("/api/v1/reviews").with(as("3", "ROLE_DRIVER"))).hasStatus(403);
+        assertThat(mvc.get().uri("/api/v1/reviews").with(as("900", "ride:view"))).hasStatus(403);
     }
 
     @Test
@@ -102,5 +115,38 @@ class ReviewApiTest {
         assertThat(mvc.get().uri("/api/v1/reviews/{id}", id).with(MODERATOR)).hasStatusOk();
         assertThat(update(MODERATOR, id)).hasStatus(403);
         assertThat(mvc.delete().uri("/api/v1/reviews/{id}", id).with(MODERATOR)).hasStatus(204);
+    }
+
+    @Test
+    void bothSidesRateEachOtherOnceAfterTheRide() throws Exception {
+        assertThat(create(RIDER, 7, "4")).hasStatus(201);
+        Number byDriver = id(create(DRIVER, 7, "5"));
+        assertThat(create(DRIVER, 7, "5")).hasStatus(409);
+        assertThat(create(as("7", "ROLE_DRIVER"), 8, "5")).hasStatus(422); // rider 7 is not driver 7
+        assertThat(mvc.get().uri("/api/v1/reviews/{id}", byDriver).with(as("3", "ROLE_RIDER"))).hasStatus(404);
+        assertThat(mvc.get().uri("/api/v1/reviews/{id}", byDriver).with(RIDER)).hasStatus(404);
+        assertThat(mvc.get().uri("/api/v1/reviews").with(DRIVER)).bodyJson().extractingPath("$.length()").isEqualTo(1);
+        when(bookingClient.booking(9L)).thenReturn(booking(9L, BookingStatus.IN_RIDE, 3L));
+        assertThat(create(RIDER, 9, "5")).hasStatus(409);
+    }
+
+    @Test
+    void theAverageFollowsEveryChange() throws Exception {
+        when(bookingClient.booking(any())).thenAnswer(call -> booking(call.getArgument(0), BookingStatus.COMPLETED, 50L));
+        try (var pool = Executors.newFixedThreadPool(5)) {
+            List<Callable<Integer>> many = LongStream.range(100, 110).<Callable<Integer>>mapToObj(id -> () -> create(RIDER, id, id % 2 == 0 ? "5" : "4").getResponse().getStatus()).toList();
+            assertThat(pool.invokeAll(many).stream().map(f -> f.resultNow())).containsOnly(201);
+        }
+        Number id = id(create(RIDER, 111, "4.5"));
+        assertThat(lastRating()).contains("\"average\":4.5", "\"count\":11");
+        db.sql("update review set rating = 1 where id = ?").param(id).update();
+        assertThat(update(RIDER, id)).hasStatusOk(); // now 2
+        assertThat(lastRating()).contains("\"average\":4.27");
+        assertThat(mvc.delete().uri("/api/v1/reviews/{id}", id).with(MODERATOR)).hasStatus(204);
+        assertThat(lastRating()).contains("\"average\":4.5", "\"count\":10");
+    }
+
+    private String lastRating() {
+        return db.sql("select payload from outbox where event_key = 'DRIVER-50' order by id desc limit 1").query(String.class).single();
     }
 }

@@ -1,7 +1,9 @@
 package org.example.uberreviewservice;
 
+import com.example.contracts.BookingView;
 import com.example.websupport.Caller;
 import jakarta.validation.Valid;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -14,6 +16,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -21,19 +25,32 @@ import java.util.List;
 @RequestMapping("/api/v1/reviews")
 public class ReviewController {
 
-    private static final String READ = "hasRole('RIDER') or hasAuthority('review:moderate')";
+    private static final String READ = "hasRole('RIDER') or hasRole('DRIVER') or hasAuthority('review:moderate')";
 
     private final ReviewService reviewService;
+    private final BookingClient bookings;
 
-    public ReviewController(ReviewService reviewService) {
+    public ReviewController(ReviewService reviewService, BookingClient bookings) {
         this.reviewService = reviewService;
+        this.bookings = bookings;
     }
 
+    /** Both sides of a completed ride can rate the other one, once. */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('RIDER')")
+    @PreAuthorize("hasRole('RIDER') or hasRole('DRIVER')")
     public ReviewView create(Authentication caller, @Valid @RequestBody CreateReviewRequest request) {
-        return reviewService.create(Caller.of(caller).id(), request);
+        BookingView booking;
+        try {
+            booking = bookings.booking(request.bookingId());
+        } catch (HttpClientErrorException.NotFound ex) {
+            throw ReviewService.bookingNotFound(request.bookingId());
+        }
+        try {
+            return reviewService.create(Caller.of(caller), request, booking);
+        } catch (DataIntegrityViolationException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "You already rated this ride.");
+        }
     }
 
     @GetMapping
@@ -49,7 +66,7 @@ public class ReviewController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('RIDER')")
+    @PreAuthorize("hasRole('RIDER') or hasRole('DRIVER')")
     public ReviewView update(Authentication caller, @PathVariable Long id, @Valid @RequestBody UpdateReviewRequest request) {
         return reviewService.update(Caller.of(caller), id, request);
     }
