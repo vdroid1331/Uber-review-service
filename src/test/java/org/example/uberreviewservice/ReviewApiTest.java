@@ -44,7 +44,7 @@ class ReviewApiTest {
 
     @BeforeEach
     void bookings() {
-        when(bookingClient.booking(any())).thenAnswer(call -> new BookingView(call.getArgument(0), BookingStatus.COMPLETED, 7L, 3L, null, null));
+        when(bookingClient.booking(any())).thenAnswer(call -> new BookingView(call.getArgument(0), BookingStatus.COMPLETED, 7L, 3L, null, null, null, 4));
     }
 
     private MvcTestResult create(RequestPostProcessor who, long bookingId, String rating) {
