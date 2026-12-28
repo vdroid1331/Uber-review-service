@@ -51,10 +51,10 @@ public class ReviewService {
 
     /** Riders and drivers see what they wrote, moderators see all. */
     @Transactional(readOnly = true)
-    public List<ReviewView> all(Caller caller) {
+    public List<ReviewView> all(Caller caller, Long bookingId) {
         List<Review> found = caller.has(MODERATE) ? reviews.findAll()
                 : caller.has("ROLE_DRIVER") ? reviews.findByAuthorAndDriverId(App.DRIVER, caller.id()) : reviews.findByAuthorAndRiderId(App.RIDER, caller.id());
-        return found.stream().map(ReviewService::view).toList();
+        return found.stream().filter(review -> bookingId == null || bookingId.equals(review.getBookingId())).map(ReviewService::view).toList();
     }
 
     @Transactional(readOnly = true)

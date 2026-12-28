@@ -11,7 +11,7 @@ Every call needs a token, which this service checks itself. Riders and drivers a
 | Path | Who |
 |---|---|
 | `POST /api/v1/reviews` | The rider and the driver of a completed ride, once each |
-| `GET /api/v1/reviews` | Riders and drivers see what they wrote, staff with `review:moderate` see all |
+| `GET /api/v1/reviews` | Riders and drivers see what they wrote, staff with `review:moderate` see all. `?bookingId=` for one ride |
 | `GET`, `DELETE /api/v1/reviews/{id}` | The author, and staff with `review:moderate` |
 | `PUT /api/v1/reviews/{id}` | The author |
 

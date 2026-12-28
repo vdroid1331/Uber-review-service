@@ -57,7 +57,7 @@ class ReviewApiTest {
     }
 
     private static BookingView booking(Long id, BookingStatus status, Long driver) {
-        return new BookingView(id, status, 7L, driver, null, null, null, 4, null, null, null, null, null, null);
+        return new BookingView(id, status, 7L, driver, null, null, null, 4, null, null, null, null, null, null, null, null);
     }
 
     private MvcTestResult create(RequestPostProcessor who, long bookingId, String rating) {
@@ -126,6 +126,7 @@ class ReviewApiTest {
         assertThat(mvc.get().uri("/api/v1/reviews/{id}", byDriver).with(as("3", "ROLE_RIDER"))).hasStatus(404);
         assertThat(mvc.get().uri("/api/v1/reviews/{id}", byDriver).with(RIDER)).hasStatus(404);
         assertThat(mvc.get().uri("/api/v1/reviews").with(DRIVER)).bodyJson().extractingPath("$.length()").isEqualTo(1);
+        assertThat(mvc.get().uri("/api/v1/reviews?bookingId=99999").with(DRIVER)).bodyText().isEqualTo("[]");
         when(bookingClient.booking(9L)).thenReturn(booking(9L, BookingStatus.IN_RIDE, 3L));
         assertThat(create(RIDER, 9, "5")).hasStatus(409);
     }
