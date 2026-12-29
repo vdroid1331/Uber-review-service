@@ -2,6 +2,7 @@ package org.example.uberreviewservice;
 
 import com.example.contracts.BookingStatus;
 import com.example.contracts.BookingView;
+import com.example.contracts.ServiceType;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,7 +59,8 @@ class ReviewApiTest {
     }
 
     private static BookingView booking(Long id, BookingStatus status, Long driver) {
-        return new BookingView(id, status, 7L, driver, null, null, null, 4, null, null, null, null, null, null, null, null);
+        return new BookingView(id, status, 7L, driver, null, null, null, 4, null, null, null, null, null, null, null, null,
+                ServiceType.RIDE, List.of(), null, 1, null, null, 0, 100, null, null, null);
     }
 
     private MvcTestResult create(RequestPostProcessor who, long bookingId, String rating) {
