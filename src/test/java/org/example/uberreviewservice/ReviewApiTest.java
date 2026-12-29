@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -109,12 +110,36 @@ class ReviewApiTest {
         assertThat(mvc.get().uri("/api/v1/reviews").with(as("900", "ride:view"))).hasStatus(403);
     }
 
+    private MvcTestResult send(HttpMethod method, String path, RequestPostProcessor who, String body) {
+        return mvc.method(method).uri("/api/v1/reviews" + path).with(who).contentType(MediaType.APPLICATION_JSON).content(body).exchange();
+    }
+
+    private MvcTestResult hide(RequestPostProcessor who, Number id, boolean hidden) {
+        return send(HttpMethod.PUT, "/" + id + "/moderation", who, "{\"hidden\":" + hidden + ",\"note\":\"Insult\"}");
+    }
+
     @Test
-    void moderatorsReadAndRemoveButDoNotRewrite() throws Exception {
+    void theRatedPersonReportsAndAModeratorDecides() throws Exception {
         Number id = id(create(RIDER, 6, "1"));
+        assertThat(mvc.get().uri("/api/v1/reviews/received").with(DRIVER)).hasStatusOk().bodyText().contains("\"id\":" + id + ",").doesNotContain("riderId", "bookingId", "createdAt");
+        String reason = "{\"reason\":\"This is an insult\"}";
+        assertThat(send(HttpMethod.POST, "/" + id + "/report", RIDER, reason)).hasStatus(404); // the author
+        assertThat(send(HttpMethod.POST, "/" + id + "/report", as("4", "ROLE_DRIVER"), reason)).hasStatus(404);
+        assertThat(send(HttpMethod.POST, "/" + id + "/report", DRIVER, reason)).hasStatus(204);
+        String queue = "/api/v1/reviews/search?state=REPORTED";
+        assertThat(mvc.get().uri(queue).with(MODERATOR)).hasStatusOk().bodyJson().isLenientlyEqualTo("{\"items\":[{\"id\":" + id + ",\"reportReason\":\"This is an insult\"}],\"more\":false}");
+        assertThat(mvc.get().uri(queue).with(DRIVER)).hasStatus(403);
         assertThat(mvc.get().uri("/api/v1/reviews/{id}", id).with(MODERATOR)).hasStatusOk();
         assertThat(update(MODERATOR, id)).hasStatus(403);
-        assertThat(mvc.delete().uri("/api/v1/reviews/{id}", id).with(MODERATOR)).hasStatus(204);
+        assertThat(mvc.delete().uri("/api/v1/reviews/{id}", id).with(MODERATOR)).hasStatus(403);
+
+        assertThat(hide(DRIVER, id, true)).hasStatus(403);
+        assertThat(hide(MODERATOR, id, true)).hasStatus(204);
+        assertThat(mvc.get().uri(queue).with(MODERATOR)).bodyJson().extractingPath("$.items.length()").isEqualTo(0);
+        assertThat(mvc.get().uri("/api/v1/reviews/received").with(DRIVER)).bodyText().doesNotContain("\"id\":" + id + ",");
+        assertThat(update(RIDER, id)).hasStatus(409);
+        assertThat(db.sql("select payload from outbox where topic = 'admin.action' and event_key = ?").param("review:" + id).query(String.class).list())
+                .singleElement().asString().contains("review.hide", "Insult");
     }
 
     @Test
@@ -143,7 +168,11 @@ class ReviewApiTest {
         db.sql("update review set rating = 1 where id = ?").param(id).update();
         assertThat(update(RIDER, id)).hasStatusOk(); // now 2
         assertThat(lastRating()).contains("\"average\":4.27");
-        assertThat(mvc.delete().uri("/api/v1/reviews/{id}", id).with(MODERATOR)).hasStatus(204);
+        assertThat(hide(MODERATOR, id, true)).hasStatus(204);
+        assertThat(lastRating()).contains("4.5", "\"count\":10");
+        assertThat(hide(MODERATOR, id, false)).hasStatus(204);
+        assertThat(lastRating()).contains("\"count\":11");
+        assertThat(mvc.delete().uri("/api/v1/reviews/{id}", id).with(RIDER)).hasStatus(204);
         assertThat(lastRating()).contains("\"average\":4.5", "\"count\":10");
     }
 

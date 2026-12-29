@@ -31,7 +31,7 @@ class Ratings {
         // Also makes another change for this person wait until this one is saved
         db.sql("insert into rating (role, user_id, average, count) values (?, ?, 0, 0) on duplicate key update count = count").params(role.name(), userId).update();
         // A read of its own: inside the update it would lock the reviews that others are saving
-        db.sql("select coalesce(avg(rating), 0) as average, count(*) as count from review where author = ? and " + (byRider ? "driver_id" : "rider_id") + " = ?")
+        db.sql("select coalesce(avg(rating), 0) as average, count(*) as count from review where hidden = 0 and author = ? and " + (byRider ? "driver_id" : "rider_id") + " = ?")
                 .params(review.getAuthor().name(), userId).query(row -> {
                     double average = row.getDouble("average");
                     long count = row.getLong("count");

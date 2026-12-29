@@ -30,6 +30,10 @@ public class Review {
     private Long driverId;
     private String content;
     private Double rating;
+    private String reportReason;
+    private Instant reportedAt;
+    private boolean hidden;
+    private Instant moderatedAt;
     @CreationTimestamp
     private Instant createdAt;
     @UpdateTimestamp

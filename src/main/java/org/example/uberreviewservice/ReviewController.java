@@ -1,7 +1,9 @@
 package org.example.uberreviewservice;
 
 import com.example.contracts.BookingView;
+import com.example.contracts.PageOf;
 import com.example.websupport.Caller;
+import com.example.websupport.TableRequest;
 import jakarta.validation.Valid;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -26,20 +28,23 @@ import java.util.List;
 @RequestMapping("/api/v1/reviews")
 public class ReviewController {
 
-    private static final String READ = "hasRole('RIDER') or hasRole('DRIVER') or hasAuthority('review:moderate')";
+    private static final String RATED = "hasRole('RIDER') or hasRole('DRIVER')";
+    private static final String MODERATE = "hasAuthority('review:moderate')";
 
     private final ReviewService reviewService;
     private final BookingClient bookings;
+    private final Moderation moderation;
 
-    public ReviewController(ReviewService reviewService, BookingClient bookings) {
+    ReviewController(ReviewService reviewService, BookingClient bookings, Moderation moderation) {
         this.reviewService = reviewService;
         this.bookings = bookings;
+        this.moderation = moderation;
     }
 
     /** Both sides of a completed ride can rate the other one, once. */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('RIDER') or hasRole('DRIVER')")
+    @PreAuthorize(RATED)
     public ReviewView create(Authentication caller, @Valid @RequestBody CreateReviewRequest request) {
         BookingView booking;
         try {
@@ -55,27 +60,55 @@ public class ReviewController {
     }
 
     @GetMapping
-    @PreAuthorize(READ)
+    @PreAuthorize(RATED)
     public List<ReviewView> all(Authentication caller, @RequestParam(required = false) Long bookingId) {
         return reviewService.all(Caller.of(caller), bookingId);
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize(READ)
+    @PreAuthorize(RATED + " or " + MODERATE)
     public ReviewView get(Authentication caller, @PathVariable Long id) {
         return reviewService.get(Caller.of(caller), id);
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('RIDER') or hasRole('DRIVER')")
+    @PreAuthorize(RATED)
     public ReviewView update(Authentication caller, @PathVariable Long id, @Valid @RequestBody UpdateReviewRequest request) {
         return reviewService.update(Caller.of(caller), id, request);
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize(READ)
+    @PreAuthorize(RATED)
     public void delete(Authentication caller, @PathVariable Long id) {
         reviewService.delete(Caller.of(caller), id);
+    }
+
+    /** What others wrote about the caller. */
+    @GetMapping("/received")
+    @PreAuthorize(RATED)
+    public List<ReceivedReview> received(Authentication caller) {
+        return moderation.received(Caller.of(caller));
+    }
+
+    @PostMapping("/{id}/report")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize(RATED)
+    public void report(Authentication caller, @PathVariable Long id, @Valid @RequestBody ReportRequest request) {
+        moderation.report(Caller.of(caller), id, request.reason());
+    }
+
+    @GetMapping("/search")
+    @PreAuthorize(MODERATE)
+    PageOf<Moderation.ReviewRow> search(@RequestParam(required = false) Moderation.State state, @RequestParam(required = false) String q, @Valid TableRequest table) {
+        return moderation.search(state, q, table);
+    }
+
+    /** Hides a review, or keeps it. The author and the rating stay as they were written. */
+    @PutMapping("/{id}/moderation")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize(MODERATE)
+    public void decide(Authentication caller, @PathVariable Long id, @Valid @RequestBody ModerationRequest request) {
+        moderation.decide(Caller.of(caller), id, request);
     }
 }

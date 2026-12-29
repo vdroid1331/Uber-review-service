@@ -11,11 +11,15 @@ Every call needs a token, which this service checks itself. Riders and drivers a
 | Path | Who |
 |---|---|
 | `POST /api/v1/reviews` | The rider and the driver of a completed ride, once each |
-| `GET /api/v1/reviews` | Riders and drivers see what they wrote, staff with `review:moderate` see all. `?bookingId=` for one ride |
-| `GET`, `DELETE /api/v1/reviews/{id}` | The author, and staff with `review:moderate` |
-| `PUT /api/v1/reviews/{id}` | The author |
+| `GET /api/v1/reviews` | Riders and drivers: what they wrote. `?bookingId=` for one ride |
+| `GET /api/v1/reviews/received` | Riders and drivers: what others wrote about them |
+| `POST /api/v1/reviews/{id}/report` | The person it is about, with a `reason` |
+| `GET /api/v1/reviews/search` | Staff with `review:moderate`: all, reported or hidden ones |
+| `PUT /api/v1/reviews/{id}/moderation` | Staff with `review:moderate`: hide it or keep it |
+| `GET /api/v1/reviews/{id}` | The author, and staff with `review:moderate` |
+| `PUT`, `DELETE /api/v1/reviews/{id}` | The author |
 
-A review has a `rating` from 1 to 5 and optional `content`. After each change the average of the rated person is calculated again and published as `rating.changed`, which the entity service copies into their profile.
+A review has a `rating` from 1 to 5 and optional `content`. A hidden review no longer counts. After each change the average of the rated person is calculated again and published as `rating.changed`, which the entity service copies into their profile.
 
 API docs: `/swagger-ui.html` while it runs.
 

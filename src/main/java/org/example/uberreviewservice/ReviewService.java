@@ -49,11 +49,10 @@ public class ReviewService {
         return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Booking " + id + " not found");
     }
 
-    /** Riders and drivers see what they wrote, moderators see all. */
+    /** What the caller wrote. */
     @Transactional(readOnly = true)
     public List<ReviewView> all(Caller caller, Long bookingId) {
-        List<Review> found = caller.has(MODERATE) ? reviews.findAll()
-                : caller.has("ROLE_DRIVER") ? reviews.findByAuthorAndDriverId(App.DRIVER, caller.id()) : reviews.findByAuthorAndRiderId(App.RIDER, caller.id());
+        List<Review> found = caller.has("ROLE_DRIVER") ? reviews.findByAuthorAndDriverId(App.DRIVER, caller.id()) : reviews.findByAuthorAndRiderId(App.RIDER, caller.id());
         return found.stream().filter(review -> bookingId == null || bookingId.equals(review.getBookingId())).map(ReviewService::view).toList();
     }
 
@@ -64,13 +63,16 @@ public class ReviewService {
 
     public ReviewView update(Caller caller, Long id, UpdateReviewRequest request) {
         Review review = find(caller, id, false);
+        if (review.isHidden()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A moderator has hidden this review.");
+        }
         review.setContent(request.content());
         review.setRating(request.rating());
         return saved(review);
     }
 
     public void delete(Caller caller, Long id) {
-        Review review = find(caller, id, true);
+        Review review = find(caller, id, false);
         reviews.delete(review);
         reviews.flush();
         ratings.update(review);
